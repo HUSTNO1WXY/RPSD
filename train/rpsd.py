@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 """RPSD training entry point.
 
-Teacher prompt = student prompt x^S with the user evidence block E_u inserted
-before the answer instruction:  x^S (+) E_u.  The ground-truth item is never
-given to the teacher. The teacher is the current policy (no grad), so the
-token-level credit (rlsd_evidence.py) and the distillation term
-(rlsd_evid_pop_kl.py) both condition on x^S (+) E_u.
-
 Usage: see scripts/run_rpsd.sh.  Extra flags: --kl_alpha (0.1), --kl_dir reverse|forward.
 """
 
