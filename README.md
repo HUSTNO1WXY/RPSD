@@ -9,7 +9,7 @@ pip install -r requirements.txt
 modelscope download --model Qwen/Qwen3-4B --local_dir Qwen3-4B
 ```
 
-Download the processed data from [MLLMRec-R1](https://drive.google.com/file/d/13gaI8aZiXtExoKFM1r9D9YzGhfTWB0xB/view) and unzip it into `data/`.
+Download the processed data from [this link](https://drive.google.com/file/d/13gaI8aZiXtExoKFM1r9D9YzGhfTWB0xB/view) and unzip it into `data/`.
 
 ## Run
 
