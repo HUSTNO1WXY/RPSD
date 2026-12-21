@@ -1,15 +1,10 @@
-
-# train/utils/encoder_item.py
-"""
-One-off: encode every item TITLE with your SFT checkpoint (mean-pooled last
-hidden states) and save item_emb.npy + item_emb_ids.json for OTEvidenceRetriever.
-
-Titles contain no interaction data, so these embeddings cannot leak targets.
+"""Encode every item title with the SFT model (mean-pooled last hidden states), then
+PCA to 128-d. Writes data/<dataset>/item_emb_128.npy and item_emb_ids.json, used by
+utils/ot_retrieval.py. Titles carry no interaction data.
 
 Usage:
-  python train/utils/encoder_item.py \
-      --root /absolute_path/RPSD --dataset netflix \
-      --model_path /absolute_path/RPSD/checkpoints/netflix/Qwen3-4B-COT-SFT
+  python train/utils/encoder_item.py --root $ROOT --dataset netflix \
+      --model_path $ROOT/checkpoints/netflix/Qwen3-4B-COT-SFT
 """
 import argparse
 import json
@@ -63,7 +58,7 @@ def main():
 
     E = encode_titles(model, tokenizer, titles, args.batch_size)
 
-    # 一次性:把 2560 维 PCA 压到 128 维(信息基本无损,速度快 20 倍,内存降到 ~450MB)
+    # PCA 2560-d -> 128-d
 
     out_emb = f"{args.root}/data/{args.dataset}/item_emb.npy"
     out_ids = f"{args.root}/data/{args.dataset}/item_emb_ids.json"

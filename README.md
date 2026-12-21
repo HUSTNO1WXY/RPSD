@@ -20,10 +20,10 @@ Download the processed data from [this link](https://drive.google.com/file/d/13g
 python train/sft.py --root $ROOT --backbone Qwen3-4B --use_cot --cot_prob 0.1 \
   --dataset netflix --min_inter 5 --tag qwen3_4b_sft_cot
 
-# 2. Merge LoRA (set ROOT / DATASET in the script first)
-python checkpoints/lora_merge.py
+# 2. Merge LoRA  -> checkpoints/netflix/Qwen3-4B-COT-SFT
+python checkpoints/lora_merge.py --root $ROOT --dataset netflix
 
-# 3. Item embeddings
+# 3. Item embeddings for OT retrieval
 python train/utils/encoder_item.py --root $ROOT --dataset netflix \
   --model_path $ROOT/checkpoints/netflix/Qwen3-4B-COT-SFT
 

@@ -6,10 +6,14 @@ from peft import PeftModel
 # Path Configuration
 # Modify the variables below when switching dataset or experiment
 # ==========================
-ROOT       = "/absolute_path/RPSD"       # Project root directory
-DATASET    = "netflix"                       # Dataset name
-EXP_NAME   = "qwen3_4b_sft_cot"               # LoRA experiment/checkpoint folder
-MERGED_NAME = "Qwen3-4B-COT-SFT"                    # Output folder name for merged model
+import argparse
+ap = argparse.ArgumentParser()
+ap.add_argument("--root", required=True, help="absolute path of this repository")
+ap.add_argument("--dataset", default="netflix")
+ap.add_argument("--exp_name", default="qwen3_4b_sft_cot", help="SFT LoRA folder under checkpoints/<dataset>/")
+ap.add_argument("--merged_name", default="Qwen3-4B-COT-SFT", help="output folder under checkpoints/<dataset>/")
+_a = ap.parse_args()
+ROOT, DATASET, EXP_NAME, MERGED_NAME = _a.root, _a.dataset, _a.exp_name, _a.merged_name
 
 # Construct absolute paths
 BASE_MODEL = f"{ROOT}/Qwen3-4B"                             # Base model directory
