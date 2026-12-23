@@ -72,32 +72,10 @@ are passed to `train/rpsd.py`, e.g. `TAG=rpsd_a02 ROOT=$ROOT bash scripts/run_rp
 ## Citation
 
 ```bibtex
-@inproceedings{rpsd2027,
+@inproceedings{li2027rpsd,
   title     = {{RPSD}: Retrieval-Privileged On-Policy Self-Distillation with Optimal Transport},
-  author    = {Anonymous},
+  author    = {Li, Dongyue and Cheng, Zebang and Deng, Zhongyi and Xu, Hongbo and Bin, Yi and Ma, Fei},
   booktitle = {International Conference on Learning Representations (ICLR)},
   year      = {2027}
 }
 ```
-
-## References
-
-- **MLLMRec-R1** (base code, data and SFT recipe): *MLLMRec-R1: Incentivizing Reasoning Capability in
-  Large Language Models for Multimodal Sequential Recommendation.* [arXiv:2603.06243](https://arxiv.org/abs/2603.06243).
-- **GRPO**: Shao et al. *DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language
-  Models.* [arXiv:2402.03300](https://arxiv.org/abs/2402.03300), 2024.
-- **On-policy distillation**: Agarwal et al. *On-Policy Distillation of Language Models: Learning from
-  Self-Generated Mistakes.* ICLR 2024.
-- **Privileged information**: Vapnik and Vashist. *A New Learning Paradigm: Learning Using Privileged
-  Information.* Neural Networks, 2009.
-- **Sinkhorn**: Cuturi. *Sinkhorn Distances: Lightspeed Computation of Optimal Transport.* NeurIPS 2013.
-- **Unbalanced OT**: Chizat, Peyré, Schmitzer and Vialard. *Scaling Algorithms for Unbalanced Optimal
-  Transport Problems.* Mathematics of Computation, 2018.
-- **MMR**: Carbonell and Goldstein. *The Use of MMR, Diversity-Based Reranking for Reordering Documents
-  and Producing Summaries.* SIGIR 1998.
-- **DPP**: Chen, Zhang and Zhou. *Fast Greedy MAP Inference for Determinantal Point Process to Improve
-  Recommendation Diversity.* NeurIPS 2018.
-- **LoRA**: Hu et al. *LoRA: Low-Rank Adaptation of Large Language Models.* ICLR 2022.
-- **Qwen3**: Qwen Team. *Qwen3 Technical Report.* [arXiv:2505.09388](https://arxiv.org/abs/2505.09388), 2025.
-- **TRL**: von Werra et al. *TRL: Transformer Reinforcement Learning.* https://github.com/huggingface/trl.
-- **Netflix data**: Bennett and Lanning. *The Netflix Prize.* KDD Cup and Workshop, 2007.
