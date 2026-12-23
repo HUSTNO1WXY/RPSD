@@ -73,7 +73,7 @@ class RecSFTDataset(Dataset):
 
         processed_dir = f"{root_path}/data/{dataset_name}/processed"
         os.makedirs(processed_dir, exist_ok=True)
-        retrieval_tag = f"_ot_{dataset_name}_{int(retrieval_top_m)}" if use_retrieval_evidence else ""
+        retrieval_tag = f"_otpop_{dataset_name}_{int(retrieval_top_m)}" if use_retrieval_evidence else ""
         if use_cot:
             name = (f"{split}_{mode}_seed{seed}_neg{num_neg}_teacher_cot_{cot_prob}"
                     f"_int_{min_interactions}{retrieval_tag}.json")

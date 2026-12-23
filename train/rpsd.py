@@ -33,7 +33,6 @@ class RPSDConfig(GRPOConfig):
     rlsd_delta_clip: float = field(default=5.0)
     kl_alpha: float = field(default=0.1)
     kl_dir: str = field(default="reverse")
-    teacher_evidence: str = field(default="pop")
 
 
 # ═══════════════════════════ reward ═══════════════════════════
@@ -61,26 +60,7 @@ def rec_reward_func(completions, target_id, **kwargs):
     return rewards
 
 
-# ═══════════════════════════ evidence ═══════════════════════════
-
-def popularity_only(ev: str, candidates) -> str:
-    """Keep each candidate's popularity field, in the prompt's candidate order."""
-    head, rest = ev.split(TRAJECTORY_HEADER, 1)
-    _, rest = rest.split("Candidate-wise behavioral support:", 1)
-    lines, footer = {}, []
-    for line in rest.strip().splitlines():
-        m = re.match(r"\[ITEM_(\d+)\] (.*?) \| (.*)$", line)
-        if m:
-            kv = dict(x.strip().split("=", 1) for x in m.group(3).split(";"))
-            lines[m.group(1)] = f"[ITEM_{m.group(1)}] {m.group(2)} | popularity={kv['popularity']}"
-        else:
-            footer.append(line)
-    cands = [str(c) for c in candidates]
-    if set(lines) != set(cands):
-        raise RuntimeError("popularity_only: candidate lines do not match the candidates")
-    return "\n".join([head.rstrip(), "", "Candidate-wise behavioral support:"]
-                     + [lines[c] for c in cands] + footer)
-
+# ═══════════════════════════ distillation ═══════════════════════════
 
 def token_kl(student_logits, teacher_logits, direction="reverse"):
     """Per-position KL over the vocabulary in float32. (B, T, V) -> (B, T)."""
@@ -105,7 +85,6 @@ class RPSDTrainer(GRPOTrainer):
         self.rlsd_delta_clip = a.rlsd_delta_clip
         self.kl_alpha = float(a.kl_alpha)
         self.kl_dir = a.kl_dir
-        self.teacher_evidence = a.teacher_evidence
         self._printed_teacher = False
 
     # ── teacher prompt: x^S (+) E_u, no label ──
@@ -117,9 +96,7 @@ class RPSDTrainer(GRPOTrainer):
         ev = str(example.get("retrieval_evidence") or "").strip()
         if not ev:
             raise RuntimeError("teacher prompt: empty evidence")
-        if self.teacher_evidence == "pop":
-            ev = popularity_only(ev, example["candidates"])
-        elif TRAJECTORY_HEADER not in ev:
+        if TRAJECTORY_HEADER not in ev:
             raise RuntimeError("teacher prompt: OT trajectory block missing")
         out = student.replace(ANSWER_ANCHOR,
                               "[User-history preference evidence]\n" + ev.strip() + "\n\n" + ANSWER_ANCHOR)
@@ -302,7 +279,6 @@ def parse_args():
     p.add_argument("--rlsd_delta_clip", type=float, default=5.0)
     p.add_argument("--kl_alpha", type=float, default=0.1)
     p.add_argument("--kl_dir", choices=["reverse", "forward"], default="reverse")
-    p.add_argument("--teacher_evidence", choices=["pop", "full"], default="pop")
     return p.parse_args()
 
 
@@ -361,7 +337,6 @@ def main():
         rlsd_delta_clip=args.rlsd_delta_clip,
         kl_alpha=args.kl_alpha,
         kl_dir=args.kl_dir,
-        teacher_evidence=args.teacher_evidence,
         seed=args.seed,
     )
     lora_config = LoraConfig(r=32, lora_alpha=64, lora_dropout=0.05, bias="none",

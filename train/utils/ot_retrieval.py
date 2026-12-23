@@ -8,16 +8,17 @@ Per query (the user's recent history):
               space. Recency enters through the masses, semantics and position through
               the ground cost, interest drift through the unbalanced marginals (rho).
   3. Select:  greedy MMR/DPP selection of top-M relevant and mutually diverse windows.
-  4. Evidence: text block with the retrieved trajectories and, for every candidate,
-              retrieved_next_support / semantic_affinity / last_item_transition / popularity.
+  4. Evidence: text block E_u with the top retrieved trajectories and, for every
+              candidate, its training-corpus popularity.
 
-Leakage guards: windows come from train.tsv only, each user's final window is not
-indexed, the query user's own windows and identical histories are excluded, and item
-embeddings are title-text embeddings (no interaction data).
+Leakage guards: windows and counts come from train.tsv only; the query user's own
+windows are never retrieved and the query user's own sequence is removed from the
+popularity counts (leave-one-user-out); item embeddings are title-text embeddings
+(no interaction data).
 """
 
 import json
-from collections import Counter, defaultdict
+from collections import Counter
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -103,8 +104,8 @@ class OTEvidenceRetriever:
         self.qpos = (np.arange(h) / max(h - 1, 1)).astype(np.float64)
 
         self.windows: List[Dict] = []
-        self.transition_counter: Dict[str, Counter] = defaultdict(Counter)
         self.pop_counter: Counter = Counter()
+        self.user_items: Dict[str, List[str]] = {}
         self._build_windows(tsv_path)
         self._build_recall_matrix()
 
@@ -113,7 +114,7 @@ class OTEvidenceRetriever:
     def _build_windows(self, tsv_path: str):
         df = pd.read_csv(tsv_path, sep="\t", header=None, names=["user_id", "item_seq"], dtype=str)
         h = self.history_len
-        required_len = h + 2
+        required_len = h + 1
         skipped_short = 0
 
         for _, row in df.iterrows():
@@ -122,12 +123,9 @@ class OTEvidenceRetriever:
             if len(items) < required_len:
                 skipped_short += 1
                 continue
-            for iid in items:
-                self.pop_counter[iid] += 1
-            for aa, bb in zip(items[:-1], items[1:]):
-                self.transition_counter[aa][bb] += 1
-            # never index each user's final history -> target window
-            for end in range(h, len(items) - 1):
+            self.pop_counter.update(items)
+            self.user_items[user_id] = items
+            for end in range(h, len(items)):
                 self.windows.append({
                     "history": items[end - h:end],
                     "next_item": items[end],
@@ -199,8 +197,6 @@ class OTEvidenceRetriever:
             w = self.windows[int(k)]
             if user_id is not None and str(w["user_id"]) == str(user_id):
                 continue
-            if w["history"] == q_ids:
-                continue
             keep.append(int(k))
         if not keep:
             return []
@@ -241,36 +237,12 @@ class OTEvidenceRetriever:
             return "medium"
         return "high"
 
-    def candidate_semantic_affinity(self, history_ids, candidates) -> Dict[str, float]:
-        qv = self._query_vec([str(x) for x in history_ids]).astype(np.float64)
-        out = {}
-        for cid in candidates:
-            r = self.id2row.get(str(cid), -1)
-            out[str(cid)] = float(self.emb[r] @ qv) if r >= 0 else 0.0
-        return out
-
     def build_evidence(self, history_ids, candidates, user_id=None) -> str:
         history_ids = [str(x) for x in history_ids][-self.history_len:]
         candidates = [str(x) for x in candidates]
-        last_item = history_ids[-1] if history_ids else None
-
         retrieved = self.retrieve(history_ids, user_id=user_id)
-        retrieved_next = Counter(w["next_item"] for _, w in retrieved)
-        affinity = self.candidate_semantic_affinity(history_ids, candidates)
-
-        rows = []
-        for cid in candidates:
-            rows.append({
-                "cid": cid,
-                "title": self.id2title.get(cid, "Unknown Title"),
-                "retrieved_support": retrieved_next.get(cid, 0),
-                "transition_support": (self.transition_counter[last_item].get(cid, 0)
-                                       if last_item is not None else 0),
-                "popularity": self.pop_counter.get(cid, 0),
-                "affinity": affinity.get(cid, 0.0),
-            })
-        rows.sort(key=lambda r: (r["retrieved_support"], r["affinity"],
-                                 r["transition_support"], r["popularity"]), reverse=True)
+        # leave-one-user-out popularity
+        own = Counter(self.user_items.get(str(user_id), [])) if user_id is not None else Counter()
 
         lines = ["[Retrieved behavioral evidence]",
                  "The following signals are automatically computed from the training "
@@ -289,16 +261,10 @@ class OTEvidenceRetriever:
 
         lines.append("")
         lines.append("Candidate-wise behavioral support:")
-        for r in rows:
-            lines.append(
-                f"[ITEM_{r['cid']}] {r['title']} | "
-                f"retrieved_next_support={r['retrieved_support']} "
-                f"({self._levelize(r['retrieved_support'])}); "
-                f"semantic_affinity={r['affinity']:.2f}; "
-                f"last_item_transition={r['transition_support']} "
-                f"({self._levelize(r['transition_support'])}); "
-                f"popularity={r['popularity']} "
-                f"({self._levelize(r['popularity'], low=5, high=20)})")
+        for cid in candidates:
+            pop = self.pop_counter.get(cid, 0) - own[cid]
+            lines.append(f"[ITEM_{cid}] {self.id2title.get(cid, 'Unknown Title')} | "
+                         f"popularity={pop} ({self._levelize(pop, low=5, high=20)})")
         lines.append("Use these non-oracle behavioral signals as auxiliary evidence when "
                      "scoring the already sampled answer. Do not generate a new answer.")
         return "\n".join(lines)
