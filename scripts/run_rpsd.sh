@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# RPSD training + top-3/top-5 evaluation on Netflix.
-#   ROOT=/abs/path/RPSD GPUS=0       bash scripts/run_rpsd.sh   # one process, global batch 4 x 8 = 32
-#   ROOT=/abs/path/RPSD GPUS=0,1,2,3 bash scripts/run_rpsd.sh   # DDP, same global batch (accum 8/N)
-# Extra arguments are passed to train/rpsd.py (e.g. --kl_alpha 0.1).
 set -euo pipefail
 ROOT="${ROOT:?set ROOT to the absolute path of this repository}"
 GPUS="${GPUS:-0}"; PORT="${PORT:-29560}"; TAG="${TAG:-rpsd}"; EVAL="${EVAL:-1}"

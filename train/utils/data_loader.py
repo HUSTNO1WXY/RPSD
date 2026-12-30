@@ -10,9 +10,6 @@ from .ot_retrieval import OTEvidenceRetriever
 
 
 class InteractionDataset(Dataset):
-    """Reads data/<dataset>/<split>.tsv (user_id \\t item_seq); one sample per user:
-    the last history_len items as history and the next item as target."""
-
     def __init__(self, root_path: str, dataset_name: str = "movielens", split: str = "train",
                  min_interactions: int = 10, history_len: int = 9):
         tsv_path = f"{root_path}/data/{dataset_name}/{split}.tsv"
@@ -38,15 +35,6 @@ class InteractionDataset(Dataset):
 
 
 class RecSFTDataset(Dataset):
-    """SFT (mode="train") / generation (mode="generate") dataset.
-
-    - prompt: student prompt (history + candidates), never contains CoT or evidence.
-    - teacher_prompt: same prompt, optionally with the DeepSeek CoT (use_cot, cot_prob).
-    - retrieval_evidence: OT evidence block E_u (use_retrieval_evidence), built only from
-      the training corpus and the visible candidates.
-    Samples are cached under data/<dataset>/processed/.
-    """
-
     def __init__(
         self,
         root_path: str,
@@ -63,8 +51,6 @@ class RecSFTDataset(Dataset):
     ):
         self.num_neg = num_neg
         self.min_interactions = min_interactions
-        # Train prompts keep min_interactions-1 history items; test prompts keep up to
-        # min_interactions (the evaluation protocol of the reported results).
         self.history_len = min_interactions if split == "test" else min_interactions - 1
         self.mode = mode
         self.use_cot = use_cot
@@ -213,8 +199,6 @@ class RecSFTDataset(Dataset):
 
 
 class RecGRPODataset(Dataset):
-    """RL dataset: student prompt + output guidelines, plus target / candidates / evidence."""
-
     INSTRUCTION = (
         "\n\n[OUTPUT GUIDELINES]\n"
         "You MUST answer with only one movie from candidate movies.\n"

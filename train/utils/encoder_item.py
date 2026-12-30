@@ -1,11 +1,3 @@
-"""Encode every item title with the SFT model (mean-pooled last hidden states), then
-PCA to 128-d. Writes data/<dataset>/item_emb_128.npy and item_emb_ids.json, used by
-utils/ot_retrieval.py. Titles carry no interaction data.
-
-Usage:
-  python train/utils/encoder_item.py --root $ROOT --dataset netflix \
-      --model_path $ROOT/checkpoints/netflix/Qwen3-4B-COT-SFT
-"""
 import argparse
 import json
 
@@ -58,8 +50,6 @@ def main():
 
     E = encode_titles(model, tokenizer, titles, args.batch_size)
 
-    # PCA 2560-d -> 128-d
-
     out_emb = f"{args.root}/data/{args.dataset}/item_emb.npy"
     out_ids = f"{args.root}/data/{args.dataset}/item_emb_ids.json"
 
@@ -73,8 +63,6 @@ def main():
     np.save(out_emb, E)
     with open(out_ids, "w", encoding="utf-8") as f:
         json.dump(ids, f)
-    # print(f"saved {E.shape} -> {out_emb}")
-
 
 if __name__ == "__main__":
     main()
