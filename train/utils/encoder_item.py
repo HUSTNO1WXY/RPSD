@@ -1,6 +1,6 @@
 """Encode every item title with the SFT model (mean-pooled last hidden states), then
 PCA to 128-d. Writes data/<dataset>/item_emb_128.npy and item_emb_ids.json, used by
-utils/ot_retrieval.py. Titles carry no interaction data.
+utils/ot_retrieval.py.
 
 Usage:
   python train/utils/encoder_item.py --root $ROOT --dataset netflix \
@@ -58,12 +58,11 @@ def main():
 
     E = encode_titles(model, tokenizer, titles, args.batch_size)
 
-    # PCA 2560-d -> 128-d
-
     out_emb = f"{args.root}/data/{args.dataset}/item_emb.npy"
     out_ids = f"{args.root}/data/{args.dataset}/item_emb_ids.json"
 
     import numpy as np
+    # PCA to 128-d
     E = E - E.mean(axis=0)
     U, S, Vt = np.linalg.svd(E, full_matrices=False)
     E128 = U[:, :128] * S[:128]
@@ -73,7 +72,6 @@ def main():
     np.save(out_emb, E)
     with open(out_ids, "w", encoding="utf-8") as f:
         json.dump(ids, f)
-    # print(f"saved {E.shape} -> {out_emb}")
 
 
 if __name__ == "__main__":

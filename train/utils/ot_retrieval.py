@@ -1,20 +1,10 @@
 """
-OT-based similar-trajectory retrieval and the per-candidate evidence block E_u.
+OT-based trajectory retrieval and the evidence block E_u.
 
-Per query (the user's recent history):
-  1. Recall:  top-N training windows by cosine between decay-weighted mean item embeddings.
-  2. Rerank:  unbalanced entropic OT (Sinkhorn) between the query history and each
-              recalled window, both seen as weighted point clouds in item-embedding
-              space. Recency enters through the masses, semantics and position through
-              the ground cost, interest drift through the unbalanced marginals (rho).
-  3. Select:  greedy MMR/DPP selection of top-M relevant and mutually diverse windows.
-  4. Evidence: text block E_u with the top retrieved trajectories and, for every
-              candidate, its training-corpus popularity.
-
-Leakage guards: windows and counts come from train.tsv only; the query user's own
-windows are never retrieved and the query user's own sequence is removed from the
-popularity counts (leave-one-user-out); item embeddings are title-text embeddings
-(no interaction data).
+  1. Recall:   top-N training windows by cosine similarity of decay-weighted item embeddings.
+  2. Rerank:   unbalanced entropic OT (Sinkhorn) between the query history and each window.
+  3. Select:   greedy MMR/DPP selection of top-M relevant and diverse windows.
+  4. Evidence: text block with the retrieved trajectories and candidate-wise signals.
 """
 
 import json
@@ -241,7 +231,6 @@ class OTEvidenceRetriever:
         history_ids = [str(x) for x in history_ids][-self.history_len:]
         candidates = [str(x) for x in candidates]
         retrieved = self.retrieve(history_ids, user_id=user_id)
-        # leave-one-user-out popularity
         own = Counter(self.user_items.get(str(user_id), [])) if user_id is not None else Counter()
 
         lines = ["[Retrieved behavioral evidence]",

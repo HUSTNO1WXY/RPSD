@@ -31,20 +31,12 @@ def parse_args():
 
 
 def build_user_messages(prompt: str):
-    """
-    Build messages in the same format as messages[0] during SFT training,
-    and reuse this format at inference time.
-    """
+    """Same chat format as in SFT training."""
     return [{"role": "user", "content": prompt}]
 
 
 def extract_item_id(text: str):
-    """
-    Extract an item ID of the form ITEM_xxxx from the generated text.
-
-    As long as the model output contains '[ITEM_1234]' or 'ITEM 1234'
-    (with optional '_', space, or '-' after 'ITEM'), we treat it as a valid ID.
-    """
+    """Extract an item ID of the form ITEM_xxxx from the generated text."""
     m = re.search(r"ITEM[_\s-]?(\d+)", text)
     return m.group(1) if m else None
 
@@ -56,18 +48,9 @@ def generate_topk_items(
     top_k: int,
     device: str,
 ):
-    """
-    Use free-form generation to obtain Top-K recommended item IDs.
-
-    The model is prompted to output K lines in the format:
-        [ITEM_xxx]
-        [ITEM_xxx]
-        ...
-    Then we parse all 'ITEM_xxx' occurrences and keep the first K.
-    """
+    """Generate a Top-K list and parse the first K item IDs."""
     user_messages = build_user_messages(
         prompt
-        # + f"\nMUST RECOMMEND {top_k} ITEMS!!! NOT ONE! Output format strictly:\n[ITEM_xxx]\n[ITEM_xxx]\n..."
         + f"\nPlease recommend {top_k} items, output format strictly:\n[ITEM_xxx]\n[ITEM_xxx]\n..."
     )
     prompt_text = tokenizer.apply_chat_template(
@@ -86,20 +69,15 @@ def generate_topk_items(
         do_sample=False,
         top_p=0.7,
         temperature=0.1,
-        # pad_token_id=tokenizer.eos_token_id,
     )
 
     gen = tokenizer.decode(output_ids[0][input_len:], skip_special_tokens=True)
     ids = re.findall(r"ITEM[_\s-]?(\d+)", gen)
-    return ids[:top_k]  # Force to keep only the first K IDs
+    return ids[:top_k]
 
 
 def _init_distributed_if_needed(args):
-    """
-    Initialize torch.distributed if:
-    - args.distributed is True
-    - torchrun env vars are present
-    """
+    """Initialize torch.distributed when launched with torchrun and --distributed."""
     distributed = bool(args.distributed) and ("RANK" in os.environ) and ("WORLD_SIZE" in os.environ)
 
     if distributed:
@@ -144,9 +122,6 @@ def main():
         tokenizer.pad_token = tokenizer.eos_token
 
     # ---- Load base model ----
-    # IMPORTANT:
-    # - For distributed data-parallel inference: each process loads model on its local GPU.
-    # - Avoid mixing device_map="auto" with model.to(device) in this mode.
     if distributed:
         base_model = AutoModelForCausalLM.from_pretrained(
             BASE_MODEL,
@@ -154,7 +129,6 @@ def main():
             trust_remote_code=True,
         ).to(DEVICE)
     else:
-        # keep original behavior (but fix dtype arg name)
         base_model = AutoModelForCausalLM.from_pretrained(
             BASE_MODEL,
             dtype=torch.bfloat16,
@@ -166,7 +140,7 @@ def main():
     model = PeftModel.from_pretrained(base_model, ADAPTER_DIR)
     model.eval()
     if not distributed:
-        model.to(DEVICE)  # keep your original behavior
+        model.to(DEVICE)
 
     # === Build test dataset ===
     test_ds = RecSFTDataset(
@@ -195,7 +169,7 @@ def main():
     for idx in iterator:
         ex = test_ds[idx]
         prompt = ex["prompt"]
-        target_id = ex["target_id"]  # e.g. "1129"
+        target_id = ex["target_id"]
 
         gen_ids = generate_topk_items(
             model=model,
@@ -207,16 +181,15 @@ def main():
 
         total_local += 1
 
-        # Optional: print first few cases on rank0 only
+        # Print the first few cases
         if ((not distributed) or rank == 0) and total_local <= 5:
             print("\n=== Case", total_local, "===")
             print("Target ID :", target_id)
             print("Gen Top-K :", gen_ids)
 
-        # If empty generation -> miss
         if len(gen_ids) == 0:
             results_local.append({
-                "index": None,  # global index set later (rank0 can reindex)
+                "index": None,
                 "target_id": target_id,
                 "pred_topk": gen_ids,
                 "hit": 0,
@@ -273,7 +246,6 @@ def main():
         print(f"Gen HR@{TOP_K}   : {hr_k:.4f}")
         print(f"Gen NDCG@{TOP_K} : {ndcg_k:.4f}")
 
-        # Reindex for readability
         for i, r in enumerate(results, 1):
             r["index"] = i
 
@@ -281,7 +253,6 @@ def main():
         result_dir = f"{ROOT}/result/{DATASET}"
         os.makedirs(result_dir, exist_ok=True)
 
-        # Make nested checkpoint tags safe in result filenames.
         safe_tag = re.sub(r"[^A-Za-z0-9_.-]+", "__", TAG).strip("_")
         save_path = os.path.join(result_dir, f"{safe_tag}_{DATASET}_top{TOP_K}.csv")
         df = pd.DataFrame(results)

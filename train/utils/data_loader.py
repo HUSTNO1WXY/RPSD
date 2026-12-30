@@ -40,10 +40,9 @@ class InteractionDataset(Dataset):
 class RecSFTDataset(Dataset):
     """SFT (mode="train") / generation (mode="generate") dataset.
 
-    - prompt: student prompt (history + candidates), never contains CoT or evidence.
+    - prompt: student prompt (history + candidates).
     - teacher_prompt: same prompt, optionally with the DeepSeek CoT (use_cot, cot_prob).
-    - retrieval_evidence: OT evidence block E_u (use_retrieval_evidence), built only from
-      the training corpus and the visible candidates.
+    - retrieval_evidence: evidence block E_u (use_retrieval_evidence).
     Samples are cached under data/<dataset>/processed/.
     """
 
@@ -63,8 +62,7 @@ class RecSFTDataset(Dataset):
     ):
         self.num_neg = num_neg
         self.min_interactions = min_interactions
-        # Train prompts keep min_interactions-1 history items; test prompts keep up to
-        # min_interactions (the evaluation protocol of the reported results).
+        # history length: min_interactions - 1 for training, up to min_interactions for test
         self.history_len = min_interactions if split == "test" else min_interactions - 1
         self.mode = mode
         self.use_cot = use_cot

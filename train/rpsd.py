@@ -90,8 +90,8 @@ class RPSDTrainer(GRPOTrainer):
         self._printed_teacher = set()
 
     # ── teacher prompts ──
-    # credit teacher (multiplicative modulation): x^S (+) E_u (+) label
-    # distillation teacher (KL term):             x^S (+) E_u, no label
+    # credit teacher: student prompt + evidence + label
+    # distillation teacher: student prompt + evidence
 
     def _build_teacher_prompt(self, example: Dict[str, Any], with_label: bool) -> str:
         student = str(example["prompt"])
@@ -238,7 +238,7 @@ class RPSDTrainer(GRPOTrainer):
         self._metrics[mode]["clip_ratio/region_mean"].append(
             self.accelerator.gather((clipped.float() * mask).sum() / valid).nanmean().item())
 
-        # distillation to the evidence-conditioned teacher (never sees the label)
+        # distillation to the evidence-conditioned teacher
         if use_kl:
             t_ids = torch.cat([inputs["kl_teacher_ids"], completion_ids], 1)
             t_mask = torch.cat([inputs["kl_teacher_mask"], completion_mask], 1)
@@ -294,7 +294,7 @@ def parse_args():
     p.add_argument("--rlsd_teacher_extra_tokens", type=int, default=1024)
     p.add_argument("--rlsd_delta_clip", type=float, default=5.0)
     p.add_argument("--credit_label", action=argparse.BooleanOptionalAction, default=True,
-                   help="show the label to the credit teacher; the distillation teacher never sees it")
+                   help="add the label to the credit teacher prompt")
     p.add_argument("--kl_alpha", type=float, default=0.1)
     p.add_argument("--kl_dir", choices=["reverse", "forward"], default="reverse")
     return p.parse_args()
