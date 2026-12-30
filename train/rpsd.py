@@ -31,6 +31,7 @@ class RPSDConfig(GRPOConfig):
     rlsd_teacher_extra_tokens: int = field(default=1024)
     rlsd_center_delta: bool = field(default=True)
     rlsd_delta_clip: float = field(default=5.0)
+    credit_label: bool = field(default=True)
     kl_alpha: float = field(default=0.1)
     kl_dir: str = field(default="reverse")
 
@@ -83,13 +84,16 @@ class RPSDTrainer(GRPOTrainer):
         self.rlsd_teacher_extra_tokens = a.rlsd_teacher_extra_tokens
         self.rlsd_center_delta = a.rlsd_center_delta
         self.rlsd_delta_clip = a.rlsd_delta_clip
+        self.credit_label = a.credit_label
         self.kl_alpha = float(a.kl_alpha)
         self.kl_dir = a.kl_dir
-        self._printed_teacher = False
+        self._printed_teacher = set()
 
-    # ── teacher prompt: x^S (+) E_u, no label ──
+    # ── teacher prompts ──
+    # credit teacher (multiplicative modulation): x^S (+) E_u (+) label
+    # distillation teacher (KL term):             x^S (+) E_u, no label
 
-    def _build_teacher_prompt(self, example: Dict[str, Any]) -> str:
+    def _build_teacher_prompt(self, example: Dict[str, Any], with_label: bool) -> str:
         student = str(example["prompt"])
         if student.count(ANSWER_ANCHOR) != 1:
             raise RuntimeError("teacher prompt: answer anchor not found exactly once")
@@ -98,19 +102,38 @@ class RPSDTrainer(GRPOTrainer):
             raise RuntimeError("teacher prompt: empty evidence")
         if TRAJECTORY_HEADER not in ev:
             raise RuntimeError("teacher prompt: OT trajectory block missing")
-        out = student.replace(ANSWER_ANCHOR,
-                              "[User-history preference evidence]\n" + ev.strip() + "\n\n" + ANSWER_ANCHOR)
-        if not self._printed_teacher and self.accelerator.is_main_process:
-            print("[RPSD] example teacher prompt:\n" + out, flush=True)
-            self._printed_teacher = True
+        block = "[User-history preference evidence]\n" + ev + "\n\n"
+        if with_label:
+            tid = str(example["target_id"])
+            m = re.search(rf"^\[ITEM_{re.escape(tid)}\][^\n]*", student, flags=re.M)
+            if m is None:
+                raise RuntimeError("teacher prompt: target is not among the candidates")
+            block += "[Ground-truth next-item evidence]\nCorrect next item: " + m.group(0).strip() + "\n\n"
+        out = student.replace(ANSWER_ANCHOR, block + ANSWER_ANCHOR)
+        if with_label not in self._printed_teacher and self.accelerator.is_main_process:
+            name = "with label" if with_label else "no label"
+            print(f"[RPSD] example teacher prompt ({name}):\n" + out, flush=True)
+            self._printed_teacher.add(with_label)
         return out
 
-    def _teacher_prompts(self, inputs, num_rows):
+    def _teacher_prompts(self, inputs, num_rows, with_label):
         repeat = max(num_rows // len(inputs), 1)
         examples = [ex for ex in inputs for _ in range(repeat)]
         if len(examples) < num_rows:
             examples.extend([examples[-1]] * (num_rows - len(examples)))
-        return [self._build_teacher_prompt(ex) for ex in examples[:num_rows]]
+        return [self._build_teacher_prompt(ex, with_label) for ex in examples[:num_rows]]
+
+    def _encode_teacher(self, inputs, num_rows, with_label, device):
+        tok = self.processing_class
+        old_pad, old_trunc = tok.padding_side, tok.truncation_side
+        tok.padding_side, tok.truncation_side = "left", "left"
+        kw = dict(return_tensors="pt", padding=True, add_special_tokens=True)
+        mpl = getattr(self.args, "max_prompt_length", None)
+        if mpl is not None:
+            kw.update(truncation=True, max_length=int(mpl) + int(self.rlsd_teacher_extra_tokens))
+        enc = tok(self._teacher_prompts(inputs, num_rows, with_label), **kw)
+        tok.padding_side, tok.truncation_side = old_pad, old_trunc
+        return enc["input_ids"].to(device), enc["attention_mask"].to(device)
 
     # ── rollout: add teacher inputs and teacher log-probs ──
 
@@ -121,17 +144,7 @@ class RPSDTrainer(GRPOTrainer):
         num_rows, T = completion_ids.shape
         device = completion_ids.device
 
-        tok = self.processing_class
-        old_pad, old_trunc = tok.padding_side, tok.truncation_side
-        tok.padding_side, tok.truncation_side = "left", "left"
-        kw = dict(return_tensors="pt", padding=True, add_special_tokens=True)
-        mpl = getattr(self.args, "max_prompt_length", None)
-        if mpl is not None:
-            kw.update(truncation=True, max_length=int(mpl) + int(self.rlsd_teacher_extra_tokens))
-        enc = tok(self._teacher_prompts(inputs, num_rows), **kw)
-        tok.padding_side, tok.truncation_side = old_pad, old_trunc
-        t_ids = enc["input_ids"].to(device)
-        t_mask = enc["attention_mask"].to(device)
+        t_ids, t_mask = self._encode_teacher(inputs, num_rows, self.credit_label, device)
 
         mode = "train" if self.model.training else "eval"
         bs = self.args.per_device_train_batch_size if mode == "train" else self.args.per_device_eval_batch_size
@@ -139,8 +152,11 @@ class RPSDTrainer(GRPOTrainer):
             output["teacher_per_token_logps"], _ = self._get_per_token_logps_and_entropies(
                 self.model, torch.cat([t_ids, completion_ids], 1),
                 torch.cat([t_mask, completion_mask], 1), T, batch_size=bs)
-        output["kl_teacher_ids"] = t_ids
-        output["kl_teacher_mask"] = t_mask
+        if self.kl_alpha != 0.0:
+            if self.credit_label:
+                t_ids, t_mask = self._encode_teacher(inputs, num_rows, False, device)
+            output["kl_teacher_ids"] = t_ids
+            output["kl_teacher_mask"] = t_mask
         return output
 
     def _student_logps_keep_logits(self, model, input_ids, attention_mask, logits_to_keep):
@@ -222,7 +238,7 @@ class RPSDTrainer(GRPOTrainer):
         self._metrics[mode]["clip_ratio/region_mean"].append(
             self.accelerator.gather((clipped.float() * mask).sum() / valid).nanmean().item())
 
-        # distillation to the evidence-conditioned teacher
+        # distillation to the evidence-conditioned teacher (never sees the label)
         if use_kl:
             t_ids = torch.cat([inputs["kl_teacher_ids"], completion_ids], 1)
             t_mask = torch.cat([inputs["kl_teacher_mask"], completion_mask], 1)
@@ -277,6 +293,8 @@ def parse_args():
     p.add_argument("--rlsd_epsilon_w", type=float, default=0.05)
     p.add_argument("--rlsd_teacher_extra_tokens", type=int, default=1024)
     p.add_argument("--rlsd_delta_clip", type=float, default=5.0)
+    p.add_argument("--credit_label", action=argparse.BooleanOptionalAction, default=True,
+                   help="show the label to the credit teacher; the distillation teacher never sees it")
     p.add_argument("--kl_alpha", type=float, default=0.1)
     p.add_argument("--kl_dir", choices=["reverse", "forward"], default="reverse")
     return p.parse_args()
@@ -335,6 +353,7 @@ def main():
         rlsd_epsilon_w=args.rlsd_epsilon_w,
         rlsd_teacher_extra_tokens=args.rlsd_teacher_extra_tokens,
         rlsd_delta_clip=args.rlsd_delta_clip,
+        credit_label=args.credit_label,
         kl_alpha=args.kl_alpha,
         kl_dir=args.kl_dir,
         seed=args.seed,
