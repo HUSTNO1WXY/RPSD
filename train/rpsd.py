@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+"""RPSD training. Usage: see scripts/run_rpsd.sh."""
 
 import os
 import re
@@ -21,6 +22,8 @@ from utils.ot_retrieval import TRAJECTORY_HEADER
 ANSWER_ANCHOR = "Now answer the following question."
 
 
+# ═══════════════════════════ config ═══════════════════════════
+
 @dataclass
 class RPSDConfig(GRPOConfig):
     rlsd_lambda_init: float = field(default=0.2)
@@ -31,6 +34,8 @@ class RPSDConfig(GRPOConfig):
     kl_alpha: float = field(default=0.1)
     kl_dir: str = field(default="reverse")
 
+
+# ═══════════════════════════ reward ═══════════════════════════
 
 ITEM_PATTERN = re.compile(r"^\[ITEM_(\d+)\]\s+(.+)$")
 
@@ -55,13 +60,18 @@ def rec_reward_func(completions, target_id, **kwargs):
     return rewards
 
 
+# ═══════════════════════════ distillation ═══════════════════════════
+
 def token_kl(student_logits, teacher_logits, direction="reverse"):
+    """Per-position KL over the vocabulary in float32. (B, T, V) -> (B, T)."""
     ls = F.log_softmax(student_logits.float(), dim=-1)
     lt = F.log_softmax(teacher_logits.float(), dim=-1)
-    if direction == "reverse":
+    if direction == "reverse":                       # KL(student || teacher)
         return (ls.exp() * (ls - lt)).sum(-1)
-    return (lt.exp() * (lt - ls)).sum(-1)
+    return (lt.exp() * (lt - ls)).sum(-1)            # KL(teacher || student)
 
+
+# ═══════════════════════════ trainer ═══════════════════════════
 
 class RPSDTrainer(GRPOTrainer):
 
@@ -76,6 +86,8 @@ class RPSDTrainer(GRPOTrainer):
         self.kl_alpha = float(a.kl_alpha)
         self.kl_dir = a.kl_dir
         self._printed_teacher = False
+
+    # ── teacher prompt: x^S (+) E_u, no label ──
 
     def _build_teacher_prompt(self, example: Dict[str, Any]) -> str:
         student = str(example["prompt"])
@@ -99,6 +111,8 @@ class RPSDTrainer(GRPOTrainer):
         if len(examples) < num_rows:
             examples.extend([examples[-1]] * (num_rows - len(examples)))
         return [self._build_teacher_prompt(ex) for ex in examples[:num_rows]]
+
+    # ── rollout: add teacher inputs and teacher log-probs ──
 
     def _generate_and_score_completions(self, inputs):
         output = super()._generate_and_score_completions(inputs)
@@ -138,6 +152,8 @@ class RPSDTrainer(GRPOTrainer):
             ent = entropy_from_logits(logits)
         return logps, ent, logits
 
+    # ── loss ──
+
     def _compute_loss(self, model, inputs):
         completion_ids = inputs["completion_ids"]
         completion_mask = inputs["completion_mask"]
@@ -167,6 +183,7 @@ class RPSDTrainer(GRPOTrainer):
         valid = mask.sum().clamp(min=1.0)
         lam = self.rlsd_lambda
 
+        # token-level credit
         delta_t = inputs["teacher_per_token_logps"] - per_token_logps.detach()
         if self.rlsd_center_delta:
             mf = mask.float()
@@ -185,6 +202,7 @@ class RPSDTrainer(GRPOTrainer):
         self._metrics[mode]["rlsd/weight_mean"].append(
             self.accelerator.gather((weight * mask).sum() / valid).nanmean().item())
 
+        # clipped policy gradient + KL to the reference model
         per_token_loss = -torch.min(coef_1 * token_advantages, coef_2 * token_advantages)
         if self.beta != 0.0 and "ref_per_token_logps" in inputs:
             ref = inputs["ref_per_token_logps"]
@@ -204,6 +222,7 @@ class RPSDTrainer(GRPOTrainer):
         self._metrics[mode]["clip_ratio/region_mean"].append(
             self.accelerator.gather((clipped.float() * mask).sum() / valid).nanmean().item())
 
+        # distillation to the evidence-conditioned teacher
         if use_kl:
             t_ids = torch.cat([inputs["kl_teacher_ids"], completion_ids], 1)
             t_mask = torch.cat([inputs["kl_teacher_mask"], completion_mask], 1)
@@ -228,6 +247,8 @@ class RPSDTrainer(GRPOTrainer):
                     self.accelerator.gather((agree * mf).sum() / v).nanmean().item())
         return loss
 
+
+# ═══════════════════════════ main ═══════════════════════════
 
 def parse_args():
     p = argparse.ArgumentParser("RPSD training")

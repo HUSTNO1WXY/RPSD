@@ -49,6 +49,7 @@ def main():
     )
     model.train()
 
+    # LoRA
     lora_config = LoraConfig(
         r=RANK,
         lora_alpha=16,
@@ -61,6 +62,7 @@ def main():
         ],
     )
 
+    #
     train_ds = RecSFTDataset(
         root_path=ROOT,
         dataset_name=DATASET,
@@ -76,6 +78,7 @@ def main():
     print("Example sample:")
     print(train_ds[0]["messages"])
 
+    #
     hf_train_ds = Dataset.from_list([train_ds[i] for i in range(len(train_ds))])
 
     output_dir = f"{ROOT}/checkpoints/{DATASET}/{TAG}"

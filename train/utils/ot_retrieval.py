@@ -1,3 +1,22 @@
+"""
+OT-based similar-trajectory retrieval and the per-candidate evidence block E_u.
+
+Per query (the user's recent history):
+  1. Recall:  top-N training windows by cosine between decay-weighted mean item embeddings.
+  2. Rerank:  unbalanced entropic OT (Sinkhorn) between the query history and each
+              recalled window, both seen as weighted point clouds in item-embedding
+              space. Recency enters through the masses, semantics and position through
+              the ground cost, interest drift through the unbalanced marginals (rho).
+  3. Select:  greedy MMR/DPP selection of top-M relevant and mutually diverse windows.
+  4. Evidence: text block E_u with the top retrieved trajectories and, for every
+              candidate, its training-corpus popularity.
+
+Leakage guards: windows and counts come from train.tsv only; the query user's own
+windows are never retrieved and the query user's own sequence is removed from the
+popularity counts (leave-one-user-out); item embeddings are title-text embeddings
+(no interaction data).
+"""
+
 import json
 from collections import Counter
 from typing import Dict, List, Optional, Tuple
@@ -9,6 +28,12 @@ TRAJECTORY_HEADER = "Similar historical trajectories"
 
 
 def sinkhorn_unbalanced_batch(a, b, C, eps=0.05, rho=1.0, n_iters=200, tol=1e-6):
+    """Batched unbalanced Sinkhorn (Chizat et al., 2018).
+
+    min_P <P, C> + eps*KL(P || a b^T) + rho*KL(P1 || a) + rho*KL(P^T1 || b).
+    a: (n,), b: (m,), C: (N, n, m). Returns the transport cost per item, normalised
+    by the transported mass, shape (N,).
+    """
     N, n, m = C.shape
     K = np.exp(-C / eps)
     u = np.ones((N, n), dtype=np.float64)
@@ -43,12 +68,12 @@ class OTEvidenceRetriever:
         min_interactions: int = 10,
         top_m: int = 8,
         recall_n: int = 200,
-        beta: float = 0.23,
-        eps: float = 0.05,
-        rho: float = 1.0,
-        gamma_pos: float = 0.1,
+        beta: float = 0.23,          # temporal mass decay, ~ln2/3: half weight every 3 positions
+        eps: float = 0.05,           # entropic regularisation
+        rho: float = 1.0,            # marginal relaxation
+        gamma_pos: float = 0.1,      # weight of the |position difference| cost
         sim_temperature: float = 0.1,
-        dpp_lambda: float = 0.05,
+        dpp_lambda: float = 0.05,    # diversity strength of the MMR/DPP selection
         verbose: bool = True,
     ):
         self.history_len = int(history_len)
@@ -74,7 +99,7 @@ class OTEvidenceRetriever:
         self.dim = E.shape[1]
 
         h = self.history_len
-        w = np.exp(-self.beta * (np.arange(h)[::-1]))
+        w = np.exp(-self.beta * (np.arange(h)[::-1]))          # last position largest
         self.mass = (w / w.sum()).astype(np.float64)
         self.qpos = (np.arange(h) / max(h - 1, 1)).astype(np.float64)
 
@@ -83,6 +108,8 @@ class OTEvidenceRetriever:
         self.user_items: Dict[str, List[str]] = {}
         self._build_windows(tsv_path)
         self._build_recall_matrix()
+
+    # ── index ──
 
     def _build_windows(self, tsv_path: str):
         df = pd.read_csv(tsv_path, sep="\t", header=None, names=["user_id", "item_seq"], dtype=str)
@@ -124,6 +151,8 @@ class OTEvidenceRetriever:
                     W[k] = vec / nrm
         self.recall_matrix = W
 
+    # ── retrieval ──
+
     def _query_vec(self, history_ids: List[str]) -> np.ndarray:
         history_ids = [str(x) for x in history_ids][-self.history_len:]
         rows = self._seq_rows(history_ids)
@@ -151,6 +180,7 @@ class OTEvidenceRetriever:
 
     def retrieve(self, history_ids: List[str], user_id: Optional[str] = None,
                  top_m: Optional[int] = None) -> List[Tuple[float, Dict]]:
+        """Returns [(similarity, window)] for the selected windows."""
         if not self.windows:
             return []
         top_m = top_m or self.top_m
@@ -158,6 +188,7 @@ class OTEvidenceRetriever:
         if len(q_ids) < self.history_len:
             return []
 
+        # 1) coarse recall
         scores = self.recall_matrix @ self._query_vec(q_ids)
         n_take = min(self.recall_n, len(scores))
         cand_idx = np.argpartition(-scores, n_take - 1)[:n_take]
@@ -170,12 +201,14 @@ class OTEvidenceRetriever:
         if not keep:
             return []
 
+        # 2) OT rerank
         cand_windows = [self.windows[k] for k in keep]
         sims = np.exp(-self._ot_costs(q_ids, cand_windows) / self.sim_temperature)
         if len(keep) <= top_m:
             order = np.argsort(-sims)[:top_m]
             return [(float(sims[i]), cand_windows[i]) for i in order]
 
+        # 3) greedy MMR/DPP selection
         V = self.recall_matrix[np.array(keep)]
         sel = [int(np.argmax(sims))]
         while len(sel) < top_m:
@@ -187,6 +220,8 @@ class OTEvidenceRetriever:
                 break
             sel.append(nxt)
         return [(float(sims[i]), cand_windows[i]) for i in sel]
+
+    # ── evidence text ──
 
     @staticmethod
     def _levelize(value, low=1, high=3):
@@ -206,6 +241,7 @@ class OTEvidenceRetriever:
         history_ids = [str(x) for x in history_ids][-self.history_len:]
         candidates = [str(x) for x in candidates]
         retrieved = self.retrieve(history_ids, user_id=user_id)
+        # leave-one-user-out popularity
         own = Counter(self.user_items.get(str(user_id), [])) if user_id is not None else Counter()
 
         lines = ["[Retrieved behavioral evidence]",
