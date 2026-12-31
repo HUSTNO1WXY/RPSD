@@ -1,9 +1,5 @@
 # RPSD: Retrieval-Privileged On-Policy Self-Distillation with Optimal Transport (ICLR 2027)
 
-RPSD trains an LLM recommender with GRPO and a self-teacher that additionally sees retrieved evidence.
-The teacher is used in two ways: it reweights the policy gradient of each token (this teacher also sees
-the label), and it is distilled into the student with a KL term (this teacher sees the evidence only).
-
 ## Repository structure
 
 ```text
